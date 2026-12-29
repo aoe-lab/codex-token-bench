@@ -1,0 +1,69 @@
+# codex-token-bench
+
+[简体中文](README.zh-CN.md)
+
+Some popular plugins promise to save tokens in coding agents. This script installs three of them in Codex CLI, gives every setup the same small jobs, and measures two things: does the job get cheaper, and is it still done right?
+
+**Status: the script is ready, the measured runs are not done yet.** Results will be added under `results/`.
+
+| Setup | Version | Installed with |
+|---|---|---|
+| `stock` | - | nothing |
+| `caveman` | [5.1.0](https://github.com/JuliusBrussee/caveman) | `npx github:JuliusBrussee/caveman#v5.1.0 -- --only codex` |
+| `rtk` | [1.4.0](https://github.com/rtk-ai/rtk) | release binary, checksum verified, then `rtk init -g --codex` |
+| `context-mode` | [2.2.25](https://github.com/mksglu/context-mode) | `codex plugin marketplace add`, `codex plugin add`, then `context-mode setup --agents codex` |
+
+These are the authors' default installs for Codex. Everything else is the same in all four: model, effort, prompt, project, `PATH`.
+
+## Run it
+
+You need macOS or Linux, Python 3.9+, Node.js 24.15+, git, curl, and a Codex CLI that is logged in.
+
+```sh
+python3 bench.py dry-run                       # a few seconds, calls no model
+python3 bench.py run --batch pilot --runs 1    # 12 runs: does everything work, what does it use?
+python3 bench.py run                           # 60 runs
+```
+
+**The last two use your own Codex allowance.** They stop when the batch has used 15% of your weekly allowance (`--max-weekly`), when an allowance window is 90% used (`--max-window`), or when Codex reports a limit. Start the same command again to continue where it stopped.
+
+```sh
+python3 bench.py run --arm stock --arm rtk --task fix-bug --runs 3
+python3 bench.py run --batch other --model gpt-6.3-astra
+python3 bench.py report --batch pilot
+```
+
+## The jobs
+
+| Task | What the agent has to do | How it is checked |
+|---|---|---|
+| `fix-bug` | Discounts on invoice lines do not add up to the invoice discount. Find out why and fix it. | About 400 generated invoices, compared with the promised rounding rule |
+| `add-feature` | Add an `export` command (CSV and Markdown) to an expense tracker. | Runs the command on other data: quotes, line breaks, `\|`, empty months, bad input, old commands |
+| `long-log` | A nightly import went wrong. Find the cause in a 12,000-line log, fix the code, run a very noisy test suite, and report which records are wrong. | The four answers, the fix, the unchanged tests |
+
+The projects are made up for this test. The checks are in `tasks/*/check.py`, outside the folder the agent works in. The dry run proves that each check rejects the untouched project and accepts a reference solution; without pytest it skips `long-log`.
+
+## How it measures
+
+- Every run gets a new project folder and a fresh copy of its setup's own `HOME` and `CODEX_HOME`, so nothing is remembered between runs.
+- The order is shuffled within each round. At most two runs happen at once.
+- Token numbers are the ones Codex reports. Cached input is much cheaper than new input, so the total alone is misleading; the report also converts each run to the [official API price](https://developers.openai.com/api/docs/pricing) (read 2026-12-28).
+- Tables show the median and the lowest and highest run. **If the ranges of two setups overlap, the report says "no visible difference".**
+- For each run the report shows signs that the plugin was active, such as its rules in the session or its tools being called.
+
+## Your files
+
+- Nothing is written to `~/.codex`, `~/.claude`, `~/.agents` or your shell config, and nothing is installed globally. The setups live in a `job-state` folder in the system's temporary directory (or in `BENCH_STATE`). Delete it when you are done.
+- Your login file is linked, not copied. If Codex ever replaces the link with a real file, the script stops and deletes nothing, because that file may hold your newest login.
+- `results/` holds the events and diffs of each run. Paths, user name, host name and e-mail addresses are removed first, but read the files before you publish them.
+- The plugins are other people's code and run with your rights. Look at them first.
+
+## Limits
+
+- Three small jobs, one model, one effort level. Long sessions may behave differently.
+- ChatGPT apps are switched off in all setups (`--disable apps`), so that your connected accounts do not end up in the test.
+- New hooks normally have to be trusted once in `/hooks`. A script cannot do that, so all setups run with `--dangerously-bypass-hook-trust`.
+- By default Codex runs commands in its `workspace-write` sandbox. That does not work inside another sandbox; use `--sandbox danger-full-access` there. The report says which one was used.
+- rtk condenses `pytest`, `cat`, `grep`, `ls`, `git` and more, but not `python3 -m unittest` or `sed`. What it can save depends on which commands the model picks.
+
+MIT

@@ -1,0 +1,17 @@
+[
+  {"number": "INV-1001", "customer": "Blue Door Cafe", "discount_percent": 10, "tax_percent": 5,
+   "lines": [
+     {"sku": "CUP-12", "name": "Paper cup 12oz", "quantity": 200, "unit_cents": 11},
+     {"sku": "LID-12", "name": "Lid 12oz", "quantity": 200, "unit_cents": 5}
+   ]},
+  {"number": "INV-1002", "customer": "Mika Studio", "tax_percent": 5,
+   "lines": [
+     {"sku": "PEN-BK", "name": "Pen black", "quantity": 12, "unit_cents": 149}
+   ]},
+  {"number": "INV-1003", "customer": "North Bakery", "discount_cents": 1000, "tax_percent": 5,
+   "lines": [
+     {"sku": "BOX-S", "name": "Cake box small", "quantity": 10, "unit_cents": 120},
+     {"sku": "BOX-M", "name": "Cake box medium", "quantity": 8, "unit_cents": 150},
+     {"sku": "BOX-L", "name": "Cake box large", "quantity": 5, "unit_cents": 240}
+   ]}
+]
