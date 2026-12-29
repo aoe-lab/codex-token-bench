@@ -18,6 +18,19 @@ One round of all three jobs, median of 5 rounds, compared with `stock`:
 
 Each run took one to two minutes. Long sessions, other models or other efforts may give a different answer. Full tables with ranges: [results/main.md](results/main.md). Every run's events and diff: `results/raw/`.
 
+### Another model instead of a plugin?
+
+12 more runs on the same day, no plugin, `gpt-6.3-astra` at medium effort. All 12 did the job right. One round of all three jobs, median, lowest and highest round in brackets:
+
+| Model | Rounds | Total tokens | API price | Time |
+|---|---|---|---|---|
+| `gpt-6.2-sol` | 5 | 364,029 (302,469 to 368,761) | $0.15 ($0.14 to $0.16) | 169s (158s to 197s) |
+| `gpt-6.3-astra` | 4 | 231,448 (204,976 to 254,180) | $0.38 ($0.35 to $0.40) | 127s (104s to 148s) |
+
+Astra needed fewer tokens but costs four times as much per token, so at API prices the same work cost about 2.5 times as much. On a ChatGPT plan the 5-hour allowance went down by about the same amount per run with both models: 8 points in 12 Astra runs, 23 points in the first 32 Sol runs (pilot and main, plugin setups included). The allowance is only shown in whole percent, and it went down faster in the later Sol runs for a reason we did not find. Full tables: [results/astra.md](results/astra.md).
+
+### Versions
+
 | Setup | Version | Installed with |
 |---|---|---|
 | `stock` | - | nothing |
@@ -72,7 +85,7 @@ The projects are made up for this test. The checks are in `tasks/*/check.py`, ou
 
 ## Limits
 
-- Three small jobs, one model, one effort level. Long sessions may behave differently.
+- Three small jobs, one effort level; the plugins were tested with one model. Long sessions may behave differently.
 - ChatGPT apps are switched off in all setups (`--disable apps`), so that your connected accounts do not end up in the test.
 - New hooks normally have to be trusted once in `/hooks`. A script cannot do that, so all setups run with `--dangerously-bypass-hook-trust`.
 - By default Codex runs commands in its `workspace-write` sandbox. That does not work inside another sandbox; use `--sandbox danger-full-access` there. The report says which one was used.
