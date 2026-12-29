@@ -1,0 +1,45 @@
+diff --git a/invoicer/discounts.py b/invoicer/discounts.py
+index 84a0cb2..919a618 100644
+--- a/invoicer/discounts.py
++++ b/invoicer/discounts.py
+@@ -7,8 +7,21 @@ def invoice_discount(order) -> int:
+ 
+ 
+ def spread_discount(total_cents, amounts):
+-    """Spread total_cents over amounts, in proportion. Returns one int per amount."""
++    """Allocate whole cents by largest remainder, breaking ties in input order."""
+     base = sum(amounts)
+     if base == 0:
+         return [0 for _ in amounts]
+-    return [round(total_cents * amount / base) for amount in amounts]
++
++    shares = []
++    remainders = []
++    for amount in amounts:
++        share, remainder = divmod(total_cents * amount, base)
++        shares.append(share)
++        remainders.append(abs(remainder))
++
++    leftover = total_cents - sum(shares)
++    # Python's stable sort preserves line order for equal remainders.
++    by_remainder = sorted(range(len(shares)), key=remainders.__getitem__, reverse=True)
++    for index in by_remainder[:leftover]:
++        shares[index] += 1
++    return shares
+diff --git a/tests/test_invoicer.py b/tests/test_invoicer.py
+index 48d1151..4c8309c 100644
+--- a/tests/test_invoicer.py
++++ b/tests/test_invoicer.py
+@@ -18,6 +18,12 @@ class InvoicerTest(unittest.TestCase):
+     def test_even_split(self):
+         self.assertEqual(spread_discount(100, [500, 500]), [50, 50])
+ 
++    def test_remainder_tie_goes_to_first_line(self):
++        self.assertEqual(spread_discount(1000, [1200, 1200, 1200]), [334, 333, 333])
++
++    def test_leftover_cents_go_to_largest_remainders(self):
++        self.assertEqual(spread_discount(2, [3, 4, 4]), [0, 1, 1])
++
+     def test_total(self):
+         order = Order("T-3", "Test", [Line("A", "A", 1, 1000)], discount_percent=10, tax_percent=5)
+         self.assertEqual(build_invoice(order).total_cents, 945)

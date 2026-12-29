@@ -1,0 +1,188 @@
+diff --git a/README.md b/README.md
+index caeaad2..4f64d6c 100644
+--- a/README.md
++++ b/README.md
+@@ -6,5 +6,11 @@ Expense tracker for the command line. Data lives in one JSON file.
+     python3 -m spend --file data/expenses.json list --category food
+     python3 -m spend --file data/expenses.json add 2026-03-14 food 12.50 "lunch with Ana"
+     python3 -m spend --file data/expenses.json summary
++    python3 -m spend --file data/expenses.json export --month 2026-03 --format csv
++    python3 -m spend --file data/expenses.json export --format md --output expenses.md
++
++Export requires `--format csv` or `--format md`. Use `--month YYYY-MM` to filter
++by month, or omit it to export all expenses. Output goes to stdout by default.
++Use `--output PATH` to write it to a file. Markdown exports include a total.
+ 
+ Run the tests with `python3 -m unittest`.
+diff --git a/spend/cli.py b/spend/cli.py
+index 28abe2c..c12bd89 100644
+--- a/spend/cli.py
++++ b/spend/cli.py
+@@ -1,5 +1,11 @@
+ import argparse
++import csv
++import io
++import re
+ import sys
++from contextlib import nullcontext
++from datetime import date
++from itertools import chain
+ 
+ from .money import format_amount, parse_amount
+ from .store import Store
+@@ -34,6 +40,57 @@ def cmd_summary(store, args):
+     return 0
+ 
+ 
++def parse_month(value):
++    try:
++        return date.fromisoformat(f"{value}-01")
++    except ValueError:
++        raise argparse.ArgumentTypeError(f"invalid month {value!r}, expected YYYY-MM") from None
++
++
++def write_csv(output, header, rows):
++    with io.StringIO(newline="") as buffer:
++        writer = csv.writer(buffer)
++        for row in chain((header,), rows):
++            writer.writerow(row)
++            # Quote bare CRs as well as LFs, then replace only the record terminator.
++            output.write(buffer.getvalue()[:-2] + "\n")
++            buffer.seek(0)
++            buffer.truncate()
++
++
++def write_markdown(output, header, rows, total):
++    def write_row(row):
++        print("| " + " | ".join(row) + " |", file=output)
++
++    write_row(header)
++    write_row(("---", "---", "---", "---:"))
++    for row in rows:
++        write_row(re.sub(r"\r\n|\r|\n", " ", value).replace("|", r"\|") for value in row)
++    print(f"| | | total | {format_amount(total)} |", file=output)
++
++
++def cmd_export(store, args):
++    dated_items = [(date.fromisoformat(item.date), item) for item in store.load()]
++    dated_items.sort(key=lambda entry: (entry[0], entry[1].id))
++    items = [
++        item for day, item in dated_items
++        if args.month is None or day.replace(day=1) == args.month
++    ]
++    header = ("date", "category", "note", "amount")
++    rows = [(item.date, item.category, item.note, format_amount(item.cents)) for item in items]
++
++    destination = (
++        nullcontext(sys.stdout) if args.output is None
++        else open(args.output, "w", encoding="utf-8", newline="")
++    )
++    with destination as output:
++        if args.format == "csv":
++            write_csv(output, header, rows)
++        else:
++            write_markdown(output, header, rows, sum(item.cents for item in items))
++    return 0
++
++
+ def build_parser():
+     parser = argparse.ArgumentParser(prog="spend")
+     parser.add_argument("--file", default="expenses.json", help="data file")
+@@ -52,6 +109,12 @@ def build_parser():
+ 
+     summary = commands.add_parser("summary", help="totals per category")
+     summary.set_defaults(run=cmd_summary)
++
++    export = commands.add_parser("export", help="export expenses as CSV or Markdown")
++    export.add_argument("--format", choices=("csv", "md"), required=True)
++    export.add_argument("--month", type=parse_month, metavar="YYYY-MM", help="export only this month")
++    export.add_argument("--output", metavar="PATH", help="write to a file instead of stdout")
++    export.set_defaults(run=cmd_export)
+     return parser
+ 
+ 
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 70a741f..b17154a 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -36,6 +36,80 @@ class CliTest(unittest.TestCase):
+         with open(self.path, encoding="utf-8") as handle:
+             self.assertEqual(json.load(handle)[0]["cents"], 350)
+ 
++    def test_export_csv_filters_and_sorts_by_date_then_id(self):
++        expenses = [
++            {"id": 4, "date": "2026-03-09", "category": "food", "note": "coffee", "cents": 450},
++            {"id": 3, "date": "2026-02-27", "category": "travel", "note": "bus", "cents": 6500},
++            {"id": 2, "date": "2026-03-09", "category": "food", "note": "groceries", "cents": 4218},
++            {"id": 1, "date": "2026-03-02", "category": "home", "note": 'lamp, "desk"\rnext\nline', "cents": 3999},
++        ]
++        with open(self.path, "w", encoding="utf-8") as handle:
++            json.dump(expenses, handle)
++
++        self.assertEqual(
++            self.run_cli("export", "--month", "2026-03", "--format", "csv"),
++            (0, 'date,category,note,amount\n'
++                '2026-03-02,home,"lamp, ""desk""\rnext\nline",39.99\n'
++                '2026-03-09,food,groceries,42.18\n'
++                '2026-03-09,food,coffee,4.50\n'),
++        )
++
++    def test_export_csv_writes_utf8_to_file_and_leaves_stdout_empty(self):
++        self.run_cli("add", "2026-03-01", "food", "12.5", "café")
++        path = os.path.join(self.dir.name, "export.csv")
++        self.assertEqual(self.run_cli("export", "--format", "csv", "--output", path), (0, ""))
++        with open(path, "rb") as handle:
++            self.assertEqual(handle.read(), "date,category,note,amount\n2026-03-01,food,café,12.50\n".encode())
++
++    def test_export_csv_quotes_a_field_with_a_bare_carriage_return(self):
++        self.run_cli("add", "2026-03-01", "food", "1", "first\rsecond")
++        self.assertEqual(
++            self.run_cli("export", "--format", "csv"),
++            (0, 'date,category,note,amount\n2026-03-01,food,"first\rsecond",1.00\n'),
++        )
++
++    def test_export_markdown_escapes_values_and_totals_all_months(self):
++        self.run_cli("add", "2026-03-01", "food|drink", "12.50", "tea\r\ncoffee\nwater\rjuice|")
++        self.run_cli("add", "2026-04-01", "home", "0.01")
++        self.assertEqual(
++            self.run_cli("export", "--format", "md"),
++            (0, "| date | category | note | amount |\n"
++                "| --- | --- | --- | ---: |\n"
++                "| 2026-03-01 | food\\|drink | tea coffee water juice\\| | 12.50 |\n"
++                "| 2026-04-01 | home |  | 0.01 |\n"
++                "| | | total | 12.51 |\n"),
++        )
++        self.assertEqual(
++            self.run_cli("export", "--format", "md", "--month", "2026-04"),
++            (0, "| date | category | note | amount |\n"
++                "| --- | --- | --- | ---: |\n"
++                "| 2026-04-01 | home |  | 0.01 |\n"
++                "| | | total | 0.01 |\n"),
++        )
++
++    def test_export_empty_results(self):
++        self.assertEqual(self.run_cli("export", "--format", "csv"), (0, "date,category,note,amount\n"))
++        self.run_cli("add", "2026-04-01", "food", "1")
++        self.assertEqual(
++            self.run_cli("export", "--month", "2026-03", "--format", "md"),
++            (0, "| date | category | note | amount |\n| --- | --- | --- | ---: |\n| | | total | 0.00 |\n"),
++        )
++
++    def test_export_rejects_invalid_months_and_formats(self):
++        for options, message in [
++            (("--format", "csv", "--month", "2026-13"), "invalid month"),
++            (("--format", "csv", "--month", "march"), "invalid month"),
++            (("--format", "csv", "--month", "2026-3"), "invalid month"),
++            (("--format", "json"), "invalid choice"),
++            ((), "--format"),
++        ]:
++            with self.subTest(options=options):
++                err = io.StringIO()
++                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
++                    self.run_cli("export", *options)
++                self.assertEqual(raised.exception.code, 2)
++                self.assertIn(message, err.getvalue())
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

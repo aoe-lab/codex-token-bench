@@ -1,0 +1,25 @@
+diff --git a/answer.json b/answer.json
+new file mode 100644
+index 0000000..7de1bab
+--- /dev/null
++++ b/answer.json
+@@ -0,0 +1,6 @@
++{
++  "supplier": "VERTEX-DE",
++  "first_bad_record": "R414916",
++  "bad_records": 382,
++  "first_bad_batch": "B7191"
++}
+diff --git a/importer/suppliers.py b/importer/suppliers.py
+index bddb3d1..5ec8cb8 100644
+--- a/importer/suppliers.py
++++ b/importer/suppliers.py
+@@ -19,7 +19,7 @@ _cache = {}
+ 
+ 
+ def cache_key(supplier_id):
+-    return supplier_id.split("-")[0]
++    return supplier_id
+ 
+ 
+ def settings_for(supplier_id):

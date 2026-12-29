@@ -4,7 +4,19 @@
 
 Some popular plugins promise to save tokens in coding agents. This script installs three of them in Codex CLI, gives every setup the same small jobs, and measures two things: does the job get cheaper, and is it still done right?
 
-**Status: the script is ready, the measured runs are not done yet.** Results will be added under `results/`.
+## Results (2026-12-29)
+
+60 runs, `gpt-6.2-sol`, medium effort, Codex CLI 0.180.0. **On these three small jobs, none of the plugins visibly saved tokens. All 60 runs did the job right.**
+
+One round of all three jobs, median of 5 rounds, compared with `stock`:
+
+| Setup | Total tokens | API price | Time | Visible difference? |
+|---|---|---|---|---|
+| `caveman` | -5% | -4% | +4% | no, the ranges overlap |
+| `rtk` | +7% | -5% | +9% | no, the ranges overlap |
+| `context-mode` | **+15%** | +3% | **+37%** | **yes: more tokens, slower** |
+
+Each run took one to two minutes. Long sessions, other models or other efforts may give a different answer. Full tables with ranges: [results/main.md](results/main.md). Every run's events and diff: `results/raw/`.
 
 | Setup | Version | Installed with |
 |---|---|---|

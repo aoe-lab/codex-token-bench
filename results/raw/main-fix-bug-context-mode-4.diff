@@ -1,0 +1,44 @@
+diff --git a/invoicer/discounts.py b/invoicer/discounts.py
+index 84a0cb2..bcca4c8 100644
+--- a/invoicer/discounts.py
++++ b/invoicer/discounts.py
+@@ -11,4 +11,17 @@ def spread_discount(total_cents, amounts):
+     base = sum(amounts)
+     if base == 0:
+         return [0 for _ in amounts]
+-    return [round(total_cents * amount / base) for amount in amounts]
++
++    shares = []
++    remainders = []
++    for amount in amounts:
++        share, remainder = divmod(total_cents * amount, base)
++        shares.append(share)
++        remainders.append(remainder)
++
++    leftover = total_cents - sum(shares)
++    # The stable sort keeps earlier lines first when remainders tie.
++    ranked = sorted(range(len(shares)), key=lambda index: remainders[index], reverse=True)
++    for index in ranked[:leftover]:
++        shares[index] += 1
++    return shares
+diff --git a/tests/test_invoicer.py b/tests/test_invoicer.py
+index 48d1151..5859ee0 100644
+--- a/tests/test_invoicer.py
++++ b/tests/test_invoicer.py
+@@ -18,6 +18,16 @@ class InvoicerTest(unittest.TestCase):
+     def test_even_split(self):
+         self.assertEqual(spread_discount(100, [500, 500]), [50, 50])
+ 
++    def test_leftover_cents_go_to_largest_remainders_then_earliest_line(self):
++        self.assertEqual(spread_discount(3, [2, 2, 3, 3]), [1, 0, 1, 1])
++
++    def test_line_discounts_add_up_to_invoice_discount(self):
++        lines = [Line(sku, sku, 1, 1200) for sku in ("A", "B", "C")]
++        invoice = build_invoice(Order("T-4", "Test", lines, discount_cents=1000))
++        shares = [line.discount_cents for line in invoice.lines]
++        self.assertEqual(shares, [334, 333, 333])
++        self.assertEqual(sum(shares), invoice.discount_cents)
++
+     def test_total(self):
+         order = Order("T-3", "Test", [Line("A", "A", 1, 1000)], discount_percent=10, tax_percent=5)
+         self.assertEqual(build_invoice(order).total_cents, 945)

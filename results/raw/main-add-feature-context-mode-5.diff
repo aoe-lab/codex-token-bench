@@ -1,0 +1,191 @@
+diff --git a/README.md b/README.md
+index caeaad2..9b4d695 100644
+--- a/README.md
++++ b/README.md
+@@ -6,5 +6,10 @@ Expense tracker for the command line. Data lives in one JSON file.
+     python3 -m spend --file data/expenses.json list --category food
+     python3 -m spend --file data/expenses.json add 2026-03-14 food 12.50 "lunch with Ana"
+     python3 -m spend --file data/expenses.json summary
++    python3 -m spend --file data/expenses.json export --month 2026-03 --format csv
++    python3 -m spend --file data/expenses.json export --format md --output expenses.md
++
++Export requires `--format csv` or `--format md`. Omit `--month` to include all
++expenses. Export prints to stdout unless you supply `--output PATH`.
+ 
+ Run the tests with `python3 -m unittest`.
+diff --git a/spend/cli.py b/spend/cli.py
+index 28abe2c..fdefa8f 100644
+--- a/spend/cli.py
++++ b/spend/cli.py
+@@ -1,10 +1,19 @@
+ import argparse
++import csv
++import io
++import re
+ import sys
++from contextlib import nullcontext
++from datetime import date
++from itertools import chain
+ 
+ from .money import format_amount, parse_amount
+ from .store import Store
+ 
+ 
++EXPORT_COLUMNS = ("date", "category", "note", "amount")
++
++
+ def cmd_list(store, args):
+     for item in store.load():
+         if args.category and item.category != args.category:
+@@ -34,6 +43,59 @@ def cmd_summary(store, args):
+     return 0
+ 
+ 
++def parse_month(value):
++    if re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", value) and value[:4] != "0000":
++        return value
++    raise argparse.ArgumentTypeError(f"invalid month {value!r}; expected YYYY-MM")
++
++
++def export_amount(cents):
++    return f"-{format_amount(-cents)}" if cents < 0 else format_amount(cents)
++
++
++def write_csv(output, rows):
++    buffer = io.StringIO(newline="")
++    writer = csv.writer(buffer)
++    for row in chain([EXPORT_COLUMNS], rows):
++        # CRLF makes the writer quote either character inside fields.
++        writer.writerow(row)
++        output.write(buffer.getvalue()[:-2] + "\n")
++        buffer.seek(0)
++        buffer.truncate()
++
++
++def write_markdown(output, rows, total):
++    output.write("| " + " | ".join(EXPORT_COLUMNS) + " |\n")
++    output.write("| --- | --- | --- | ---: |\n")
++    for row in rows:
++        cells = [re.sub(r"\r\n|[\r\n]", " ", value).replace("|", r"\|") for value in row]
++        output.write("| " + " | ".join(cells) + " |\n")
++    output.write(f"| | | total | {export_amount(total)} |\n")
++
++
++def cmd_export(store, args):
++    dated_items = [(date.fromisoformat(item.date), item) for item in store.load()]
++    if args.month is not None:
++        dated_items = [(day, item) for day, item in dated_items if day.isoformat()[:7] == args.month]
++    dated_items.sort(key=lambda entry: (entry[0], entry[1].id))
++    rows = (
++        (item.date, item.category, item.note, export_amount(item.cents))
++        for _, item in dated_items
++    )
++
++    destination = (
++        nullcontext(sys.stdout)
++        if args.output is None
++        else open(args.output, "w", encoding="utf-8", newline="")
++    )
++    with destination as output:
++        if args.format == "csv":
++            write_csv(output, rows)
++        else:
++            write_markdown(output, rows, sum(item.cents for _, item in dated_items))
++    return 0
++
++
+ def build_parser():
+     parser = argparse.ArgumentParser(prog="spend")
+     parser.add_argument("--file", default="expenses.json", help="data file")
+@@ -52,6 +114,12 @@ def build_parser():
+ 
+     summary = commands.add_parser("summary", help="totals per category")
+     summary.set_defaults(run=cmd_summary)
++
++    export = commands.add_parser("export", help="export expenses")
++    export.add_argument("--format", choices=("csv", "md"), required=True)
++    export.add_argument("--month", type=parse_month, metavar="YYYY-MM")
++    export.add_argument("--output", metavar="PATH", help="write to a file instead of stdout")
++    export.set_defaults(run=cmd_export)
+     return parser
+ 
+ 
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 70a741f..ed5f752 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -2,6 +2,7 @@ import contextlib
+ import io
+ import json
+ import os
++from pathlib import Path
+ import tempfile
+ import unittest
+ 
+@@ -36,6 +37,66 @@ class CliTest(unittest.TestCase):
+         with open(self.path, encoding="utf-8") as handle:
+             self.assertEqual(json.load(handle)[0]["cents"], 350)
+ 
++    def save_export_expenses(self):
++        expenses = [
++            dict(id=3, date="2026-03-02", category="home", note="", cents=205),
++            dict(id=4, date="2026-02-28", category="food", note="bread", cents=100),
++            dict(id=2, date="2026-03-02", category="food|drink", note='café, "tea"\r\nwith milk\rhot\n', cents=1250),
++        ]
++        Path(self.path).write_text(json.dumps(expenses), encoding="utf-8")
++
++    def test_export_csv_all_expenses_in_date_and_id_order(self):
++        self.save_export_expenses()
++        self.assertEqual(
++            self.run_cli("export", "--format", "csv"),
++            (0, 'date,category,note,amount\n'
++                '2026-02-28,food,bread,1.00\n'
++                '2026-03-02,food|drink,"café, ""tea""\r\nwith milk\rhot\n",12.50\n'
++                '2026-03-02,home,,2.05\n'),
++        )
++
++    def test_export_markdown_filters_month_and_escapes_cells(self):
++        self.save_export_expenses()
++        self.assertEqual(
++            self.run_cli("export", "--month", "2026-03", "--format", "md"),
++            (0, '| date | category | note | amount |\n'
++                '| --- | --- | --- | ---: |\n'
++                '| 2026-03-02 | food\\|drink | café, "tea" with milk hot  | 12.50 |\n'
++                '| 2026-03-02 | home |  | 2.05 |\n'
++                '| | | total | 14.55 |\n'),
++        )
++
++    def test_export_empty(self):
++        self.assertEqual(self.run_cli("export", "--format", "csv"), (0, "date,category,note,amount\n"))
++        self.save_export_expenses()
++        self.assertEqual(
++            self.run_cli("export", "--format", "md", "--month", "2026-04"),
++            (0, "| date | category | note | amount |\n| --- | --- | --- | ---: |\n| | | total | 0.00 |\n"),
++        )
++
++    def test_export_output_writes_file_without_stdout(self):
++        self.save_export_expenses()
++        output = Path(self.dir.name) / "export.csv"
++        self.assertEqual(
++            self.run_cli("export", "--format", "csv", "--month", "2026-02", "--output", str(output)),
++            (0, ""),
++        )
++        self.assertEqual(output.read_bytes(), b"date,category,note,amount\n2026-02-28,food,bread,1.00\n")
++
++    def test_export_rejects_invalid_arguments(self):
++        cases = [
++            (("--format", "csv", "--month", month), "invalid month")
++            for month in ("2026-13", "march", "2026-3", "0000-03")
++        ]
++        cases.extend([((), "required"), (("--format", "json"), "invalid choice")])
++        for args, message in cases:
++            with self.subTest(args=args):
++                stderr = io.StringIO()
++                with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
++                    self.run_cli("export", *args)
++                self.assertEqual(error.exception.code, 2)
++                self.assertIn(message, stderr.getvalue())
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
